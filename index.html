@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8">
+  <title>test</title>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.4.0/p5.js"></script>
+  <style>
+    body { margin: 0; background: #000; overflow: hidden; }
+    .status { position: absolute; top: 10px; left: 10px; color: #fff; font-family: sans-serif; z-index: 10; background: rgba(0,0,0,0.7); padding: 10px; border-radius: 5px; }
+    .brand { position: absolute; top: 10px; right: 20px; color: #ff0000; font-size: 24px; font-family: monospace; z-index: 10; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <div class="brand">test</div>
+  <div class="status">
+    ☝️ Segure o indicador para carregar o desenho
+  </div>
+
+  <script>
+    let hands, camera, videoElement;
+    let handResults = [];
+    let gridSize = 35; 
+    let paintedPixels = {}; 
+    let offsetX = 0;
+    let lastHandX = 0;
+    let timer = 0;
+    let waitTime = 30; // 30 frames = aprox. 1 segundo de espera
+
+    function setup() {
+      createCanvas(windowWidth, windowHeight);
+      videoElement = createCapture(VIDEO);
+      videoElement.size(640, 480);
+      videoElement.hide();
+
+      hands = new Hands({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+      });
+
+      hands.setOptions({
+        maxNumHands: 1,
+        modelComplexity: 0,
+        minDetectionConfidence: 0.5,
+        minTrackingConfidence: 0.5
+      });
+
+      hands.onResults(onResults);
+
+      camera = new Camera(videoElement.elt, {
+        onFrame: async () => {
+          await hands.send({ image: videoElement.elt });
+        },
+        width: 640, height: 480
+      });
+      camera.start();
+    }
+
+    function onResults(results) {
+      handResults = results.multiHandLandmarks;
+    }
+
+    function draw() {
+      background(10);
+      translate(width, 0);
+      scale(-1, 1);
+
+      // GRADE
+      stroke(30);
+      let startX = (offsetX % gridSize);
+      for (let x = startX; x < width; x += gridSize) line(x, 0, x, height);
+      for (let y = 0; y < height; y += gridSize) line(0, y, width, y);
+
+      // PIXELS PINTADOS
+      noStroke();
+      for (let key in paintedPixels) {
+        let coords = key.split(',');
+        let px = parseInt(coords[0]) * gridSize + offsetX;
+        let py = parseInt(coords[1]) * gridSize;
+        fill(255, 0, 0);
+        rect(px + 1, py + 1, gridSize - 2, gridSize - 2);
+      }
+
+      if (handResults && handResults.length > 0) {
+        let hand = handResults[0];
+        let indexTip = { x: hand[8].x * width, y: hand[8].y * height };
+
+        // Mostrar pontos da mão
+        for (let pt of hand) {
+          fill(0, 255, 100);
+          rect(pt.x * width - 3, pt.y * height - 3, 6, 6);
+        }
+
+        // LÓGICA DE GESTOS
+        let dPinca = dist(hand[8].x, hand[8].y, hand[4].x, hand[4].y);
+        let isPinching = dPinca < 0.06; 
+        let isClosed = hand[12].y > hand[10].y && hand[16].y > hand[14].y; 
+
+        let gridX = floor((indexTip.x - offsetX) / gridSize);
+        let gridY = floor(indexTip.y / gridSize);
+        let key = gridX + "," + gridY;
+
+        if (isPinching) {
+          if (lastHandX !== 0) offsetX += (indexTip.x - lastHandX);
+          lastHandX = indexTip.x;
+          timer = 0;
+        } 
+        else if (isClosed) {
+          if (paintedPixels[key]) delete paintedPixels[key];
+          fill(255, 255, 255, 150);
+          rect(gridX * gridSize + offsetX, gridY * gridSize, gridSize, gridSize);
+          timer = 0;
+          lastHandX = 0;
+        } 
+        else if (hand[8].y < hand[6].y) {
+          // --- NOVO SISTEMA DE TEMPO (TIMER) ---
+          timer++;
+          
+          // Desenha o quadrado de seleção
+          fill(255, 255, 255, 50);
+          rect(gridX * gridSize + offsetX, gridY * gridSize, gridSize, gridSize);
+
+          // Desenha o círculo de progresso no dedo
+          noFill();
+          strokeWeight(4);
+          stroke(255, 255, 0);
+          let endAngle = map(min(timer, waitTime), 0, waitTime, 0, TWO_PI);
+          arc(indexTip.x, indexTip.y - 20, 30, 30, 0, endAngle);
+
+          if (timer >= waitTime) {
+            paintedPixels[key] = true;
+            // Efeito visual de clique ao terminar
+            fill(255, 255, 255);
+            rect(gridX * gridSize + offsetX, gridY * gridSize, gridSize, gridSize);
+          }
+          lastHandX = 0;
+        } else {
+          timer = 0;
+          lastHandX = 0;
+        }
+      } else {
+        timer = 0;
+        lastHandX = 0;
+      }
+    }
+
+    function windowResized() {
+      resizeCanvas(windowWidth, windowHeight);
+    }
+  </script>
+</body>
+</html>
